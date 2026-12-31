@@ -1,0 +1,4 @@
+ignoreScripts: true
+verifyDepsBeforeRun: false
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/*'
