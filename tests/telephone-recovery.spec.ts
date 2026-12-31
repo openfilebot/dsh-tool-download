@@ -282,6 +282,8 @@ describe('recover: hardened handles and rendering', () => {
     expect(text).toContain('download_status')
     expect(text).toContain('list_downloads')
     expect(text).toContain('compaction')
+    expect(text).toContain('completion notification if enabled')
+    expect(text).toContain('Do not check in a loop')
     // Terminal results do not preach recovery.
     const done: DownloadResult = { id: 'dl_1f933b6095c5', state: 'completed', progress: 1, files: [] }
     expect(formatDownload(done, 'download_status', 'list_downloads')).not.toContain('list_downloads')
@@ -407,6 +409,8 @@ describe('push: host-driven completion watcher', () => {
     expect(wakes.map(w => w.sessionId)).toEqual(['sess-a'])
     // The woken session rediscovers by handle from the wake text alone.
     const handleFromWake = wakes[0]!.text.match(/dl_[0-9a-f]{12}/)?.[0]
+    expect(wakes[0]!.text).toContain('download_status')
+    expect(wakes[0]!.text).not.toMatch(/Seal → Pin|Catalog → Announce/)
     expect(handleFromWake).toBe(submitted.id)
     await expect(service.status(handleFromWake!, undefined, 'sess-a')).resolves.toMatchObject({ state: 'completed' })
   })

@@ -1,12 +1,10 @@
 /**
- * Download/acquisition tools for dsh: the missing arm between
- * `prowlarr_search` and `synapse_pin`.
+ * Provider-independent file acquisition and completion tracking for dsh.
  *
  * Registers three tools (names prefixed by `toolPrefix`):
  *
  * - `<prefix>_file` — download one source to a local file: a magnet link, a direct
- *   http(s) URL, or a Prowlarr release reference (`downloadUrl` /
- *   `magnetUrl` from `prowlarr_search`). Torrents go to a download
+ *   http(s) URL, or a discovery reference. Torrents go to a download
  *   client (qBittorrent, then Transmission); direct files are fetched
  *   under guardrails. Returns an opaque id plus the first state.
  * - `<prefix>_status` — poll a download id; finalizes (select + import) when
@@ -437,7 +435,7 @@ export function formatDownload(value: DownloadResult, statusTool: string, pendin
   }
   if (value.error !== undefined) lines.push(`error: ${value.error}`)
   if (value.state === 'queued' || value.state === 'downloading') {
-    lines.push(`Download "${value.id}". Do not call ${statusTool} in a loop; the host will wake this session when the download reaches a terminal state. Use ${statusTool} only when you need an on-demand check.`)
+    lines.push(`Wait for the completion notification if enabled. Otherwise check ${statusTool} later with id "${value.id}". Do not check in a loop or resubmit pending work.`)
     if (pendingTool !== undefined) {
       lines.push(`If this id is lost (compaction or long context), call ${pendingTool} to rediscover this session's pending downloads without the exact id.`)
     }
@@ -447,14 +445,14 @@ export function formatDownload(value: DownloadResult, statusTool: string, pendin
 
 /** Model-facing text for a pending (rediscovery) result. */
 export function formatPending(value: PendingList, statusTool: string): string {
-  if (value.pending.length === 0) return 'No pending downloads. If a download was started but is not listed, it is already terminal (completed/failed) — poll its id directly directly to replay the result.'
+  if (value.pending.length === 0) return `No pending downloads. Use ${statusTool} with a known id to retrieve a finished result.`
   const lines: string[] = [`${value.pending.length} pending download(s) for this session (newest first):`]
   for (const item of value.pending) {
     const age = item.ageMs > 60_000 ? `${Math.round(item.ageMs / 60_000)}m ago` : `${Math.round(item.ageMs / 1000)}s ago`
     lines.push(`- ${item.id}: "${item.title}" ${item.state} (${Math.round(item.progress * 100)}%)${item.backend !== undefined ? ` via ${item.backend}` : ''} — started ${age}`)
     if (item.error !== undefined) lines.push(`  note: ${item.error}`)
   }
-  lines.push(`Poll the one you mean with ${statusTool} (id "<id>" above). When several are pending, pick by title — never guess.`)
+  lines.push(`For details use ${statusTool} with the matching id above. Match by title; never guess.`)
   return lines.join('\n')
 }
 
@@ -515,13 +513,9 @@ export function createTools(service: DownloadService, config: ResolvedConfig, ho
   const submit = defineTool({
     name: submitName,
     description: [
-      'Download a file (music, film, TV, book, or any file) to local disk — this is how listen/play/watch/read requests are fulfilled: after prowlarr_search picks a hit, pass its ref here. There is no streaming/playback tool and none is needed, so never defer a download request to a browser or Wikipedia.',
-      'Download one source into local files: a magnet link, a direct http(s) URL, or a Prowlarr release',
-      'reference (ref, downloadUrl, or magnetUrl from prowlarr_search; the API key is attached server-side).',
-      'Prefer ref: it resolves to the byte-exact links, while the long URLs are easy to mistranscribe.',
-      'Torrents download via a torrent client; direct files are fetched with guardrails.',
-      `Returns an opaque id. When the state is queued/downloading, poll ${statusName}.`,
-      `If you ever lose the handle (compaction, long context), call ${pendingName} to rediscover this session's pending downloads without the exact id — never guess or respell it.`,
+      'Acquire one source as local files. Prefer the unchanged ref from discovery; otherwise use a supplied direct HTTP(S) URL or magnet.',
+      'A search result without a ref is not a download link. Do not use a details page or invent a source.',
+      `Returns the job id and current state. Recover lost pending ids with ${pendingName}.`,
     ].join(' '),
     parameters: {
       magnet: { type: 'string', description: 'Magnet URI (exactly one source per call)' },
@@ -608,7 +602,7 @@ export function createTools(service: DownloadService, config: ResolvedConfig, ho
       'Rediscover pending downloads owned by THIS session without the exact id.',
       'Call this when you lost a download id (compaction, long context, restart), when a turn was cancelled, or when you are unsure what is still downloading.',
       'Returns every non-terminal (queued/downloading) acquisition for this session, newest first, with fresh backend progress; terminal work is never listed.',
-      `Poll the matching download with ${statusName}. When several are pending, pick by title — never guess. Another session's downloads are never listed.`,
+      `Use ${statusName} for details on the matching id; never guess. Another session's downloads are never listed.`,
     ].join(' '),
     parameters: {},
     output: {
@@ -688,7 +682,7 @@ export function startWatcher(ctx: Context, service: DownloadService, resolved: R
   }
   // Import the watcher lazily so test mounts without agents never pay for it.
   void import('./watcher.ts').then(({ PendingWatcher }) => {
-    const watcher = new PendingWatcher(service, wake, { pollMs: resolved.watcherPollMs })
+    const watcher = new PendingWatcher(service, wake, { pollMs: resolved.watcherPollMs, statusTool: `${resolved.toolPrefix}_status` })
     watcher.start()
     // Resume recovery: a (re)created session gets its downloads that
     // completed while it was away — injected by the host, not polled.
